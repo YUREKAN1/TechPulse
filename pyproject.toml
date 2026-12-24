@@ -12,7 +12,9 @@ license = "Apache-2.0"
 authors = [
     { name = "TechPulse Contributors" }
 ]
-dependencies = []
+dependencies = [
+    "pydantic-settings>=2.0,<3.0",
+]
 
 [project.optional-dependencies]
 dev = [
