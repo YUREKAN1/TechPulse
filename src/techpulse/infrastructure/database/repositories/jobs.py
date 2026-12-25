@@ -15,6 +15,7 @@ from sqlalchemy.sql.elements import ColumnElement
 from techpulse.application.job_lifecycle import (
     JobExecution,
     JobNotFoundError,
+    JobTransition,
     OwnedTransition,
     StaleLeaseError,
 )
@@ -288,6 +289,48 @@ class SqlAlchemyJobRepository:
         if attempt_result.rowcount != 1:
             raise StaleLeaseError("active job attempt changed before transition could be persisted")
         return JobExecution(next_job, next_attempt)
+
+    def transition_job(self, *, job_id: UUID, transition: JobTransition) -> BackgroundJob:
+        """Serialize and persist a non-owner job transition in the caller's transaction."""
+        if self._session.bind is None:
+            raise RuntimeError("job repository session is not bound to an engine")
+        dialect = self._session.bind.dialect.name
+        if dialect == "sqlite":
+            self._session.execute(
+                update(BackgroundJobRecord)
+                .where(BackgroundJobRecord.id == job_id)
+                .values(status=BackgroundJobRecord.status)
+                .execution_options(synchronize_session=False)
+            )
+        elif dialect != "postgresql":
+            raise RuntimeError(f"unsupported database dialect for job transition: {dialect}")
+        statement = select(BackgroundJobRecord).where(BackgroundJobRecord.id == job_id)
+        if dialect == "postgresql":
+            statement = statement.with_for_update()
+        record = self._session.scalar(statement)
+        if record is None:
+            raise JobNotFoundError("job not found")
+        database_now = self._database_now(dialect)
+        next_job = transition(to_domain(record), database_now)
+        result = cast(
+            CursorResult[object],
+            self._session.execute(
+                update(BackgroundJobRecord)
+                .where(BackgroundJobRecord.id == job_id)
+                .values(
+                    status=next_job.status.value,
+                    cancel_requested_at=next_job.cancel_requested_at,
+                    completed_at=next_job.completed_at,
+                    worker_id=next_job.worker_id,
+                    lease_token=next_job.lease_token,
+                    lease_expires_at=next_job.lease_expires_at,
+                )
+                .execution_options(synchronize_session=False)
+            ),
+        )
+        if result.rowcount != 1:
+            raise JobNotFoundError("job not found")
+        return next_job
 
     def _owned_predicates(
         self,

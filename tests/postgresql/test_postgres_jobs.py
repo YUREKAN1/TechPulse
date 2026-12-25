@@ -15,7 +15,7 @@ import pytest
 from alembic import command
 from alembic.config import Config
 from sqlalchemy import Engine, create_engine, delete, inspect, select, text, update
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.orm import Session, sessionmaker
 
 from techpulse.application.job_lifecycle import (
@@ -148,7 +148,7 @@ def test_postgres_safe_retry_migration_preserves_existing_rows(
     schema_url = postgres_engine.url.set(query={"options": f"-csearch_path={schema}"})
     isolated_engine = create_engine(schema_url, pool_pre_ping=True)
     config = Config("alembic.ini")
-    config.attributes["database_url"] = str(schema_url)
+    config.attributes["database_url"] = schema_url.render_as_string(hide_password=False)
     job_id = uuid4()
     attempt_id = uuid4()
     try:
@@ -344,7 +344,12 @@ def test_cancellation_reconciliation_and_acknowledgement_persist(
     execution, factory = claim_running(postgres_sessions)
     token = execution.job.lease_token
     assert token is not None
-    RequestJobCancellation(factory)(execution.job.id)
+    requested = RequestJobCancellation(factory)(execution.job.id)
+    requested_state, requested_attempts = state(postgres_sessions, execution.job.id)
+    assert requested.cancel_requested_at is not None
+    assert requested_state.status == JobStatus.RUNNING.value
+    assert requested_state.cancel_requested_at is not None
+    assert requested_attempts[0].outcome == AttemptOutcome.RUNNING.value
     reconciled = RecordRetryableFailure(factory, RetryPolicy(random_source=lambda: 0.0))(
         execution.job.id, "worker-owner", token
     )
@@ -428,7 +433,7 @@ def test_attempt_update_failure_rolls_back_owned_transition(
         )
     before, before_attempts = state(postgres_sessions, execution.job.id)
     try:
-        with pytest.raises(IntegrityError, match="test attempt update rejection"):
+        with pytest.raises(ProgrammingError, match="test attempt update rejection"):
             CompleteJobSuccessfully(factory)(execution.job.id, "worker-owner", token)
         after, after_attempts = state(postgres_sessions, execution.job.id)
         assert after.status == before.status == JobStatus.RUNNING.value
