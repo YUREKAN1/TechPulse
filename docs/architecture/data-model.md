@@ -587,16 +587,67 @@ Expected attributes:
 - Unique lease token, where claimed.
 - Lease expiration timestamp, where claimed.
 - Attempt count and configured maximum attempts.
+- Optional idempotency key and deterministic request fingerprint.
 - Completion timestamp, where applicable.
 - Safe last-error information, where applicable.
 - Correlation identifier, where applicable.
 
 Job status values:
-- Pending.
-- Running.
-- Succeeded.
-- Failed.
-- Cancelled.
+- Pending (`pending`).
+- Running (`running`).
+- Retry scheduled (`retry_scheduled`).
+- Succeeded (`succeeded`).
+- Failed (`failed`).
+- Cancelled (`cancelled`).
+
+Recovery disposition values are `none`, `safe_retry`, `reconcile`, and
+`manual_intervention`. `none` means recovery safety has not been classified;
+unknown expired work defaults to reconciliation. Only explicitly `safe_retry`
+jobs may be automatically retried after lease expiry. These describe recovery
+handling separately from job status. Attempt outcomes are `running`, `succeeded`,
+`retryable_failure`, `permanent_failure`, `lease_expired`, `cancelled`,
+and `reconciliation_required`.
+
+`safe_retry` is currently a domain-level disposition. The Milestone 3 ORM
+constraint and migration do not yet permit its persisted value. A later
+Milestone 4 migration must update the `background_jobs` recovery-disposition
+check constraint to include `safe_retry` (using an SQLite-compatible table
+batch/rebuild and the equivalent PostgreSQL constraint alteration), and the
+ORM constraint must be updated in the same step. The historical Milestone 3
+migration must remain unchanged.
+
+When a lease expires without a cancellation request, `safe_retry` schedules
+another attempt while attempts remain; an exhausted job becomes `failed` and
+its attempt outcome is `lease_expired`. `none` is treated as unknown and
+becomes `reconcile`; `reconcile` remains `reconcile`; and
+`manual_intervention` remains distinct. These three non-safe cases produce a
+`failed` job and a `reconciliation_required` attempt outcome, with the job
+disposition and attempt retry decision preserving which handling was chosen
+(`unclassified_reconcile`, `reconcile`, or `manual_intervention`).
+An outstanding cancellation request overrides `safe_retry`: the job becomes
+`failed` with `reconcile`, and the attempt becomes
+`reconciliation_required`, because an expired worker may have completed an
+external side effect before disappearing. A retryable failure reported while
+cancellation is still outstanding follows the same job and attempt outcomes;
+it is not treated as cancellation acknowledgement and is not scheduled again.
+
+Enqueue idempotency is scoped by `(job_type, idempotency_key)`. A matching
+fingerprint returns the existing job without changing its state or data;
+a different fingerprint is a conflict. The unique constraint protects
+concurrent duplicate enqueues. Fingerprints use canonical JSON over payload,
+maximum attempts, and the requested scheduled time, then SHA-256. An omitted
+schedule is represented as `null` in the fingerprint even though the stored
+job receives its enqueue-time default. Explicit schedule timestamps must be
+timezone-aware and are normalized to UTC. Recurring requests use distinct
+keys for each occurrence.
+
+Job payloads use safe JSON objects, arrays, and finite scalar values. They
+must not contain secret values. Callers may use a typed configuration
+reference that stores only a `TECHPULSE_...` setting name; the enqueue layer
+does not resolve the referenced value. Payload validation rejects unsupported
+Python types, credential-bearing field names, and common credential formats
+without echoing rejected values. Callers remain responsible for ensuring
+ordinary text values are not secrets.
 
 Rules:
 - Job claiming must be atomic.
@@ -695,6 +746,12 @@ Audit records are append-only from the application's perspective.
 | BackgroundJob to JobAttempt | One-to-many |
 | WorkerHeartbeat to BackgroundJob | Many-to-one, optional |
 
+JobAttempt records belong to one BackgroundJob and remain independently
+identifiable. Job UUID and attempt UUID values are generated as UUIDv4 by
+the application. Each attempt has a required foreign key to its job with
+restricted deletion, and `(job_id, attempt_number)` is unique. The attempt
+outcome is stored independently from the current job status.
+
 ## 5. Data Integrity Requirements
 
 ### 5.1 Identifiers and Relationships
@@ -711,6 +768,11 @@ Audit records are append-only from the application's perspective.
   canonical article identifiers.
 - Enforce composite uniqueness wherever the logical identity of a relationship
   depends on multiple fields.
+- Enforce unique `(job_type, idempotency_key)`, unique
+  `(job_id, attempt_number)`, and unique nullable lease tokens.
+- Validate job status, recovery disposition, attempt outcome, nonempty job
+  type/key, `job_type` length at most 120, idempotency-key length at most 255,
+  positive `max_attempts`, and `0 <= attempt_count <= max_attempts`.
 
 ### 5.2 Notification and Idempotency Constraints
 

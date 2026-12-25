@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from math import isfinite
 from typing import Literal, TypeAlias
 from urllib.parse import urlsplit
 
@@ -30,7 +31,9 @@ class Settings(BaseSettings):
     database_busy_timeout_ms: int = 5_000
     worker_lease_seconds: int = 60
     worker_lease_renewal_seconds: int = 20
+    worker_lease_safety_margin_seconds: int = 10
     worker_poll_seconds: float = 2.0
+    worker_id: str | None = None
     worker_max_attempts: int = 5
     worker_initial_retry_seconds: float = 5.0
     worker_max_retry_seconds: float = 300.0
@@ -66,6 +69,7 @@ class Settings(BaseSettings):
         "database_busy_timeout_ms",
         "worker_lease_seconds",
         "worker_lease_renewal_seconds",
+        "worker_lease_safety_margin_seconds",
         "worker_max_attempts",
     )
     @classmethod
@@ -82,14 +86,29 @@ class Settings(BaseSettings):
     )
     @classmethod
     def validate_positive_number(cls, value: float) -> float:
-        if value <= 0:
-            raise ValueError("value must be greater than zero")
+        if not isfinite(value) or value <= 0:
+            raise ValueError("value must be finite and greater than zero")
         return value
+
+    @field_validator("worker_id")
+    @classmethod
+    def validate_worker_id(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        normalized = value.strip()
+        if not normalized or len(normalized) > 200:
+            raise ValueError("worker_id must contain 1 to 200 characters")
+        return normalized
 
     @model_validator(mode="after")
     def validate_worker_intervals(self) -> Settings:
-        if self.worker_lease_renewal_seconds >= self.worker_lease_seconds:
-            raise ValueError("lease renewal interval must be shorter than lease duration")
+        if (
+            self.worker_lease_renewal_seconds + self.worker_lease_safety_margin_seconds
+            >= self.worker_lease_seconds
+        ):
+            raise ValueError(
+                "lease renewal interval plus safety margin must be shorter than lease duration"
+            )
         if self.worker_max_retry_seconds < self.worker_initial_retry_seconds:
             raise ValueError("maximum retry delay must be at least the initial retry delay")
         return self

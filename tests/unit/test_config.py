@@ -13,6 +13,10 @@ def test_settings_have_safe_defaults() -> None:
     assert settings.database_url == SecretStr("sqlite:///data/techpulse.db")
     assert settings.log_level == "INFO"
     assert settings.database_busy_timeout_ms > 0
+    assert settings.worker_lease_seconds == 60
+    assert settings.worker_lease_renewal_seconds == 20
+    assert settings.worker_lease_safety_margin_seconds == 10
+    assert settings.worker_id is None
 
 
 def test_settings_load_environment_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -21,12 +25,14 @@ def test_settings_load_environment_overrides(monkeypatch: pytest.MonkeyPatch) ->
         "TECHPULSE_DATABASE_URL", "postgresql+psycopg://user:secret@localhost/testdb"
     )
     monkeypatch.setenv("TECHPULSE_WORKER_MAX_ATTEMPTS", "7")
+    monkeypatch.setenv("TECHPULSE_WORKER_ID", "worker-test-1")
 
     settings = Settings()
 
     assert settings.environment == "test"
     assert settings.database_url.get_secret_value().endswith("/testdb")
     assert settings.worker_max_attempts == 7
+    assert settings.worker_id == "worker-test-1"
 
 
 def test_settings_do_not_load_dotenv_files() -> None:
@@ -68,7 +74,12 @@ def test_settings_reject_unsupported_database_urls(url: str) -> None:
         ("worker_poll_seconds", 0),
         ("worker_max_attempts", 0),
         ("worker_max_retry_seconds", 2),
+        ("worker_poll_seconds", float("nan")),
         ("worker_lease_renewal_seconds", 60),
+        ("worker_lease_renewal_seconds", 50),
+        ("worker_lease_safety_margin_seconds", 0),
+        ("worker_id", " "),
+        ("worker_id", "w" * 201),
     ],
 )
 def test_settings_reject_invalid_numeric_values(field: str, value: int) -> None:

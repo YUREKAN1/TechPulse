@@ -8,11 +8,18 @@ The goal is to provide a reliable research workspace rather than another automat
 
 ## Project Status
 
-**Development stage:** Foundation setup
+**Development stage:** Phase 1 foundation
 
-TechPulse is under active development. Features described below represent the intended product scope and are not necessarily implemented yet.
+The current implementation provides validated configuration and structured
+logging, SQLAlchemy/Alembic persistence, durable job lifecycle operations, and
+an independent worker runner. The worker requires application-supplied job
+handlers. PostgreSQL is an intended first-release target, but has not yet been
+integration-tested. The Streamlit dashboard, company/source management,
+company news ingestion, and business-specific handlers are not implemented.
+See [developer setup and operations](docs/development.md) for installation,
+migrations, worker composition, and verification commands.
 
-## Core Capabilities
+## Intended Product Capabilities
 
 - Company watchlists and monitoring configuration
 - Discovery through official feeds, RSS/Atom, permitted public sources, and search providers
@@ -25,7 +32,7 @@ TechPulse is under active development. Features described below represent the in
 - Optional AI-assisted research and summarization
 - Optional Telegram notifications
 - Streamlit research and monitoring dashboard
-- Independent background worker
+- Independent background worker runner (application handler registration required)
 - SQLite by default, with PostgreSQL intended as a first-release target; compatibility is not yet validated
 
 ## Core Principles
@@ -47,14 +54,14 @@ Planned technology choices:
 
 | Area | Technology |
 |---|---|
-| Language | Python 3.12 development; Python 3.11+ supported |
+| Language | Python 3.12 development; Python 3.11+ supported; CI matrix covers 3.11 and 3.12 |
 | Dashboard | Streamlit |
 | API / internal services | Modular Python services |
 | ORM | SQLAlchemy 2.x |
 | Migrations | Alembic |
 | Default database | SQLite |
 | Intended first-release database target | PostgreSQL (compatibility validation pending) |
-| Testing | Pytest |
+| Testing | Pytest with coverage reporting |
 | Linting and formatting | Ruff |
 | Type checking | Mypy |
 | Notifications | Telegram (optional) |
@@ -64,65 +71,21 @@ Planned technology choices:
 
 ```text
 TechPulse/
-├── .github/
-│   └── workflows/
-├── config/
-├── data/
-├── docs/
-│   ├── architecture/
-│   ├── deployment/
-│   ├── operations/
-│   ├── requirements/
-│   └── security/
-├── scripts/
-├── src/
-│   └── techpulse/
-├── tests/
-│   ├── evaluation/
-│   ├── integration/
-│   ├── security/
-│   ├── unit/
-│   └── workflows/
-├── .gitignore
-├── pyproject.toml
-└── README.md
-```
-
-## Development Setup
-
-### Requirements
-
-- Python 3.11 or newer is supported; Python 3.12 is the development interpreter. CI is planned to validate both versions.
-- Git
-- Windows, Linux, or macOS
-
-### Windows PowerShell
-
-Create and activate a virtual environment:
-
-```powershell
-py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
-
-Install development dependencies:
-
-```powershell
-python -m pip install --upgrade pip
-python -m pip install -e ".[dev]"
-```
-
-Run tests:
-
-```powershell
-pytest
-```
-
-Run lint checks:
-
-```powershell
-ruff check .
-ruff format --check .
+  .github/workflows/ci.yml
+  alembic/versions/
+  docs/
+  src/techpulse/
+    application/
+    domain/
+    infrastructure/database/
+    presentation/
+  tests/
+    integration/
+    migrations/
+    unit/
+  alembic.ini
+  pyproject.toml
+  README.md
 ```
 
 ## Security
@@ -148,6 +111,12 @@ ruff format --check .
 | 7 | Security, evaluation, backup/restore, deployment, and release |
 
 PostgreSQL is an intended first-release database target alongside SQLite. It must not be described as validated until compatibility tests pass. See the [Phase 0 implementation blueprint](docs/phase0/implementation-blueprint.md) and [search-provider evaluation plan](docs/phase0/search-provider-evaluation-plan.md).
+
+## Development
+
+For a clean installation, environment-variable configuration, SQLite
+migrations, worker startup, tests, CI checks, and current limitations, follow
+the [developer documentation](docs/development.md).
 
 ## License
 

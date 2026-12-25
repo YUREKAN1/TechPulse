@@ -5,6 +5,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from techpulse.config import Settings
+from techpulse.infrastructure.database import models as _models  # noqa: F401
 from techpulse.infrastructure.database.base import Base
 
 config = context.config
